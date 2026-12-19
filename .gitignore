@@ -1,0 +1,17 @@
+.env
+.env.local
+.env.*.local
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.sqlite
+*.sqlite*
+.DS_Store
+node_modules/
+.next/
+dist/
+*.tsbuildinfo

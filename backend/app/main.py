@@ -1,0 +1,177 @@
+import time
+from contextlib import AsyncExitStack, asynccontextmanager
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+from app import models  # noqa: F401 - registers ORM models with SQLAlchemy metadata
+from app.api import agent, auth, customers, health, orders, policy, subscriptions
+from app.core.auth import validate_security_configuration
+from app.core.config import settings
+from app.core.logging import configure_logging, get_logger, set_correlation_id
+from app.db.migrations import upgrade_database_safely
+from app.db.session import SessionLocal, engine
+from app.services.agent_service import AgentOrchestrationService
+
+configure_logging()
+_http_logger = get_logger("agentcore.http")
+
+
+def _mount_mcp_app(fastapi_app: FastAPI, mcp_http_app) -> None:
+    fastapi_app.router.routes[:] = [
+        route
+        for route in fastapi_app.router.routes
+        if getattr(route, "path", None) != "/mcp"
+    ]
+    fastapi_app.mount("/mcp", mcp_http_app)
+
+
+@asynccontextmanager
+async def lifespan(fastapi_app: FastAPI):
+    validate_security_configuration(settings)
+    if agent.get_agent_service in fastapi_app.dependency_overrides:
+        override_service = fastapi_app.dependency_overrides[agent.get_agent_service]()
+        mcp_http_app = override_service.mcp_server.http_app(
+            path="/", transport="streamable-http"
+        )
+        fastapi_app.state.agent_service = override_service
+        fastapi_app.state.mcp_server = override_service.mcp_server
+        _mount_mcp_app(fastapi_app, mcp_http_app)
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(mcp_http_app.lifespan(fastapi_app))
+            yield
+        return
+
+    if settings.auto_run_migrations:
+        upgrade_database_safely(settings.database_url, target_engine=engine)
+    agent_service = AgentOrchestrationService(
+        session_factory=SessionLocal,
+    )
+    mcp_http_app = agent_service.mcp_server.http_app(
+        path="/", transport="streamable-http"
+    )
+    fastapi_app.state.agent_service = agent_service
+    fastapi_app.state.mcp_server = agent_service.mcp_server
+    _mount_mcp_app(fastapi_app, mcp_http_app)
+
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(mcp_http_app.lifespan(fastapi_app))
+        try:
+            yield
+        finally:
+            agent_service.close()
+
+
+app = FastAPI(
+    title=settings.app_name,
+    description="A policy-enforced customer operations platform.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    _http_logger.error(
+        "unhandled_server_error",
+        extra={
+            "method": request.method,
+            "path": request.url.path,
+            "error_type": type(exc).__name__,
+        },
+    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+
+
+@app.middleware("http")
+async def correlation_id_middleware(request: Request, call_next):
+    raw_cid = request.headers.get("X-Correlation-ID", "").strip()
+    correlation_id = raw_cid[:64] if raw_cid else f"req-{uuid4()}"
+    set_correlation_id(correlation_id)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    finally:
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        set_correlation_id(None)
+    response.headers["X-Correlation-ID"] = correlation_id
+    _http_logger.info(
+        "http_request_completed",
+        extra={
+            "correlation_id": correlation_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "duration_ms": elapsed_ms,
+        },
+    )
+    return response
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    if request.url.path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "img-src 'self' data: https://fastapi.tiangolo.com; "
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "frame-ancestors 'none'; base-uri 'self'",
+        )
+    else:
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+        )
+    if settings.is_production:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+    return response
+
+
+cors_origins = [
+    origin.strip().rstrip("/")
+    for origin in settings.cors_origins.split(",")
+    if origin.strip() and origin.strip() != "*"
+]
+if cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Customer-Id",
+            "X-Reviewer-Token",
+            "X-CSRF-Token",
+            "X-Correlation-Id",
+        ],
+        expose_headers=["X-Correlation-Id"],
+    )
+
+trusted_proxy_hosts = [
+    h.strip() for h in settings.trusted_proxy_hosts.split(",") if h.strip()
+]
+if trusted_proxy_hosts:
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=trusted_proxy_hosts)
+app.include_router(health.router)
+app.include_router(auth.router, prefix=settings.api_v1_prefix)
+app.include_router(customers.router, prefix=settings.api_v1_prefix)
+app.include_router(orders.router, prefix=settings.api_v1_prefix)
+app.include_router(subscriptions.router, prefix=settings.api_v1_prefix)
+app.include_router(policy.router, prefix=settings.api_v1_prefix)
+app.include_router(agent.router, prefix=settings.api_v1_prefix)
