@@ -40,9 +40,18 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 def get_agent_service(request: Request) -> AgentOrchestrationService:
     service = getattr(request.app.state, "agent_service", None)
     if service is None:
-        raise HTTPException(
-            status_code=503, detail="Agent orchestration service is not initialized."
+        from app.main import ensure_runtime_initialized
+
+        ensure_runtime_initialized(request.app, include_agent=True)
+        service = getattr(request.app.state, "agent_service", None)
+    if service is None:
+        startup_err = getattr(request.app.state, "startup_error", None)
+        detail = (
+            f"Agent orchestration service is unavailable ({startup_err})."
+            if startup_err
+            else "Agent orchestration service is not initialized."
         )
+        raise HTTPException(status_code=503, detail=detail)
     return service
 
 

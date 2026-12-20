@@ -60,8 +60,8 @@ def create_checkpointer(
         try:
             pool = ConnectionPool(
                 conninfo=conn_str,
-                min_size=1,
-                max_size=10,
+                min_size=0 if app_settings.is_serverless else 1,
+                max_size=5 if app_settings.is_serverless else 10,
                 open=True,
                 timeout=float(app_settings.db_connect_timeout_seconds),
                 kwargs={

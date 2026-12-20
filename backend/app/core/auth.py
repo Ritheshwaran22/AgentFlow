@@ -620,8 +620,13 @@ def verify_csrf_for_cookie_request(
             if o.strip()
         }
         host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+        scheme = request.url.scheme
+        if cfg.is_serverless:
+            fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+            if fwd_proto in ("http", "https"):
+                scheme = fwd_proto
         if host:
-            allowed_origins.add(f"{request.url.scheme}://{host}".lower())
+            allowed_origins.add(f"{scheme}://{host}".lower())
         if origin.strip().rstrip("/").lower() not in allowed_origins:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

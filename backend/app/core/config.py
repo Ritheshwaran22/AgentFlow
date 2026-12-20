@@ -1,5 +1,8 @@
+import os
+import tempfile
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -13,7 +16,7 @@ class Settings(BaseSettings):
     checkpoint_backend: str = "auto"
     checkpoint_db_path: str = str(BACKEND_DIR / "agentcore_checkpoints.sqlite")
     checkpoint_postgres_url: str | None = None
-    db_connect_timeout_seconds: int = 5
+    db_connect_timeout_seconds: int = 10
     auto_run_migrations: bool = True
     llm_provider: str = "none"
     llm_model: str = ""
@@ -96,8 +99,37 @@ class Settings(BaseSettings):
         return ""
 
     @property
+    def is_serverless(self) -> bool:
+        return bool(
+            os.getenv("VERCEL")
+            or os.getenv("VERCEL_ENV")
+            or os.getenv("AWS_LAMBDA_FUNCTION_NAME")
+        )
+
+    @property
     def effective_cookie_secure(self) -> bool:
-        return bool(self.is_production or self.cookie_secure)
+        return bool(
+            self.is_production
+            or self.cookie_secure
+            or os.getenv("VERCEL_ENV") == "production"
+        )
+
+    @model_validator(mode="after")
+    def _normalize_runtime_paths(self) -> "Settings":
+        cleaned_db = self.database_url.strip().strip('"').strip("'")
+        self.database_url = cleaned_db or "sqlite:///./agentcore.db"
+        if self.is_serverless:
+            tmp_dir = Path(tempfile.gettempdir())
+            if self.database_url.startswith("sqlite:///./"):
+                rel_name = self.database_url[len("sqlite:///./") :]
+                if rel_name:
+                    self.database_url = f"sqlite:///{(tmp_dir / rel_name).as_posix()}"
+            elif self.database_url in ("sqlite:///agentcore.db", "sqlite://"):
+                self.database_url = f"sqlite:///{(tmp_dir / 'agentcore.db').as_posix()}"
+            cp_path = Path(self.checkpoint_db_path)
+            if not cp_path.is_absolute() or cp_path.parent == BACKEND_DIR:
+                self.checkpoint_db_path = str(tmp_dir / cp_path.name)
+        return self
 
     model_config = SettingsConfigDict(
         env_file=(str(BACKEND_DIR / ".env"), ".env"),
