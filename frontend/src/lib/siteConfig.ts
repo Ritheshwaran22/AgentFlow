@@ -1,7 +1,7 @@
 /** Non-secret public demo configuration sourced from NEXT_PUBLIC_* environment variables. */
 export const siteConfig = {
   appName: "AgentCore",
-  tagline: "Policy-Enforced Customer Operations Platform",
+  tagline: "Customer Operations Management System",
   githubUrl:
     process.env.NEXT_PUBLIC_GITHUB_URL?.trim() ||
     "https://github.com/Ritheshwaran22/AgentFlow",

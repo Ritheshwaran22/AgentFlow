@@ -22,21 +22,21 @@ export function InfoPageShell({
 
       <main
         id="main-content"
-        className="w-full max-w-4xl flex-1 px-4 py-8 sm:px-6 lg:px-8 xl:px-10"
+        className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:px-6 lg:px-8"
       >
         <div className="mb-6">
           <Link
             href="/"
-            className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+            className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-blue-700"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>Back to Overview</span>
           </Link>
         </div>
 
-        <article className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
+        <article className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <div className="border-b border-slate-200 pb-6">
-            <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+            <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
               {badge}
             </span>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">

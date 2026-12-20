@@ -6,12 +6,22 @@
   color-scheme: light;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+html {
+  scroll-padding-top: 5.5rem;
+}
+
 body {
   background-color: #f8fafc;
   color: #0f172a;
 }
 
 :focus-visible {
-  outline: 2px solid #0f172a;
+  outline: 2px solid #1d4ed8;
   outline-offset: 2px;
 }
