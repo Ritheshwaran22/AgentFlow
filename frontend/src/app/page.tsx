@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import { LandingPage } from "@/components/LandingPage";
 
 export const metadata: Metadata = {
-  title: "AgentCore | Customer Operations Management System",
+  title: "AgentCore | Customer Operations Management",
   description:
-    "Manage customer requests, process eligible refunds, handle subscription cancellations, and review important operations through one structured workspace.",
+    "Customer operations management for handling refund requests, subscription cancellations, reviewer approvals, and audit records.",
 };
 
 export default function HomePage() {
