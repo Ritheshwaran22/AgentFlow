@@ -12,6 +12,7 @@ from app.api import agent, auth, customers, health, orders, policy, subscription
 from app.core.auth import validate_security_configuration
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger, set_correlation_id
+from app.core.rate_limit import SlidingWindowRateLimiter, resolve_client_ip
 from app.db.migrations import upgrade_database_safely
 from app.db.session import SessionLocal, engine
 from app.services.agent_service import AgentOrchestrationService
@@ -71,6 +72,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.state.rate_limiter = SlidingWindowRateLimiter(
+    window_seconds=settings.rate_limit_window_seconds
+)
 
 
 @app.exception_handler(Exception)
@@ -84,6 +88,53 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
         },
     )
     return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    path = request.url.path
+    if (
+        not settings.rate_limit_enabled
+        or request.method.upper() == "OPTIONS"
+        or path in ("/health", "/docs", "/redoc", "/openapi.json")
+    ):
+        return await call_next(request)
+
+    limiter: SlidingWindowRateLimiter | None = getattr(
+        request.app.state, "rate_limiter", None
+    )
+    if limiter is None:
+        return await call_next(request)
+
+    auth_prefix = f"{settings.api_v1_prefix}/auth"
+    if path.startswith(auth_prefix):
+        bucket = "auth"
+        limit = settings.rate_limit_auth_max_requests
+    elif request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+        bucket = "write"
+        limit = settings.rate_limit_write_max_requests
+    else:
+        bucket = "read"
+        limit = settings.rate_limit_read_max_requests
+
+    trusted = {h.strip() for h in settings.trusted_proxy_hosts.split(",") if h.strip()}
+    client_ip = resolve_client_ip(request, trusted)
+    res = limiter.check(client_key=client_ip, bucket=bucket, limit=limit)
+    if not res.allowed:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Rate limit exceeded. Please wait before retrying."},
+            headers={
+                "Retry-After": str(res.retry_after_seconds),
+                "X-RateLimit-Limit": str(res.limit),
+                "X-RateLimit-Remaining": "0",
+            },
+        )
+
+    response = await call_next(request)
+    response.headers.setdefault("X-RateLimit-Limit", str(res.limit))
+    response.headers.setdefault("X-RateLimit-Remaining", str(res.remaining))
+    return response
 
 
 @app.middleware("http")

@@ -77,8 +77,32 @@ class UnauthorizedMCPError(PermissionError):
     """Raised when an MCP tool or server request lacks valid authorization."""
 
 
+def _validate_non_default_secrets(app_settings: Settings, *, label: str) -> None:
+    if (
+        not app_settings.approval_signing_secret
+        or app_settings.approval_signing_secret == app_settings.dev_approval_signing_secret
+    ):
+        raise SecurityConfigurationError(
+            f"{label} requires a non-default APPROVAL_SIGNING_SECRET."
+        )
+    if (
+        not app_settings.mcp_auth_token
+        or app_settings.mcp_auth_token == app_settings.dev_mcp_token
+    ):
+        raise SecurityConfigurationError(
+            f"{label} requires a non-default MCP_AUTH_TOKEN."
+        )
+    if (
+        not app_settings.session_signing_secret
+        or app_settings.session_signing_secret == app_settings.dev_session_signing_secret
+    ):
+        raise SecurityConfigurationError(
+            f"{label} requires a non-default SESSION_SIGNING_SECRET."
+        )
+
+
 def validate_security_configuration(app_settings: Settings) -> None:
-    """Fail closed at startup if production mode lacks mandatory security settings."""
+    """Fail closed at startup if production or public demo security requirements are not met."""
     mode = app_settings.auth_mode.strip().lower()
     if mode not in ("development", "oidc_jwt"):
         raise SecurityConfigurationError(
@@ -147,27 +171,20 @@ def validate_security_configuration(app_settings: Settings) -> None:
             raise SecurityConfigurationError(
                 "Production mode forbids wildcard '*' in CORS_ORIGINS when credentials are enabled."
             )
-        if (
-            not app_settings.approval_signing_secret
-            or app_settings.approval_signing_secret == app_settings.dev_approval_signing_secret
-        ):
+        _validate_non_default_secrets(app_settings, label="Production mode")
+    elif app_settings.public_demo_mode:
+        if "*" in cors_entries or not cors_entries:
             raise SecurityConfigurationError(
-                "Production mode requires a non-default APPROVAL_SIGNING_SECRET."
+                "Public demo mode requires explicit non-wildcard CORS_ORIGINS."
             )
-        if (
-            not app_settings.mcp_auth_token
-            or app_settings.mcp_auth_token == app_settings.dev_mcp_token
-        ):
-            raise SecurityConfigurationError(
-                "Production mode requires a non-default MCP_AUTH_TOKEN."
-            )
-        if (
-            not app_settings.session_signing_secret
-            or app_settings.session_signing_secret == app_settings.dev_session_signing_secret
-        ):
-            raise SecurityConfigurationError(
-                "Production mode requires a non-default SESSION_SIGNING_SECRET."
-            )
+        _validate_non_default_secrets(app_settings, label="Public demo mode")
+        if mode == "development":
+            raw_tokens = app_settings.dev_reviewer_tokens or ""
+            for forbidden in ("dev-reviewer-token", "dev-admin-token"):
+                if forbidden in raw_tokens:
+                    raise SecurityConfigurationError(
+                        "Public demo mode forbids default development reviewer tokens."
+                    )
 
 
 def _build_ssl_context(ca_bundle: str | None) -> ssl.SSLContext | None:
@@ -444,7 +461,8 @@ def authenticate_reviewer_token(
     token: str | None, *, app_settings: Settings | None = None
 ) -> ReviewerPrincipal:
     """Verify reviewer identity using OIDC JWT (production/configured) or dev tokens."""
-    if not token:
+    cleaned_token = (token or "").strip()
+    if not cleaned_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing reviewer authentication credentials.",
@@ -453,8 +471,8 @@ def authenticate_reviewer_token(
     cfg = app_settings or settings
     mode = cfg.auth_mode.strip().lower()
 
-    if mode == "oidc_jwt" or cfg.is_production or _is_jwt_like(token):
-        principal = verify_oidc_jwt(token, app_settings=cfg)
+    if mode == "oidc_jwt" or cfg.is_production or _is_jwt_like(cleaned_token):
+        principal = verify_oidc_jwt(cleaned_token, app_settings=cfg)
         if principal.role not in ("reviewer", "admin") or not principal.reviewer_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -470,7 +488,7 @@ def authenticate_reviewer_token(
 
     registry = _parse_reviewer_tokens(cfg)
     for expected_token, principal in registry.items():
-        if hmac.compare_digest(token, expected_token):
+        if hmac.compare_digest(cleaned_token, expected_token):
             return principal
 
     raise HTTPException(
@@ -839,6 +857,12 @@ def resolve_caller_principal(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid bearer authentication token.",
+        )
+
+    if cfg.public_demo_mode:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated demo session or token is required.",
         )
 
     if x_customer_id and x_customer_id.strip():

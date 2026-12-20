@@ -42,9 +42,18 @@ function buildCustomerHeaders(auth?: CustomerAuthContext): Record<string, string
   return out;
 }
 
-const API_BASE_URL = (
+const CONFIGURED_API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000"
 ).replace(/\/$/, "");
+
+function resolveApiBaseUrl(): string {
+  if (typeof window === "undefined" || process.env.NEXT_PUBLIC_DIRECT_API_ACCESS === "true") {
+    return CONFIGURED_API_BASE_URL;
+  }
+  // Use same-origin relative URLs in the browser (proxied via Next.js rewrites or edge proxy)
+  // so HttpOnly + SameSite=Lax cookies persist identically on both localhost and 127.0.0.1.
+  return "";
+}
 
 export class ApiError extends Error {
   status: number;
@@ -59,6 +68,7 @@ export class ApiError extends Error {
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const apiBaseUrl = resolveApiBaseUrl();
   const headers = new Headers(init.headers);
   const method = (init.method ?? "GET").toUpperCase();
   if (init.body && !headers.has("Content-Type")) {
@@ -73,7 +83,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    response = await fetch(`${apiBaseUrl}${path}`, {
       ...init,
       headers,
       credentials: "include",
@@ -82,16 +92,18 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     throw new ApiError(
       0,
-      `Unable to reach AgentCore API at ${API_BASE_URL}. Confirm the FastAPI server is running.`
+      `Unable to reach AgentCore API${apiBaseUrl ? ` at ${apiBaseUrl}` : ""}. Confirm the FastAPI server is running.`
     );
   }
 
   if (!response.ok) {
     let detail = `Request failed with HTTP ${response.status}.`;
+    let parsedJsonError = false;
     try {
       const payload = (await response.json()) as { detail?: unknown };
       if (typeof payload.detail === "string") {
         detail = payload.detail;
+        parsedJsonError = true;
       } else if (Array.isArray(payload.detail) && payload.detail.length > 0) {
         detail = payload.detail
           .map((item) =>
@@ -100,9 +112,14 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
               : JSON.stringify(item)
           )
           .join("; ");
+        parsedJsonError = true;
       }
     } catch {
       // Ignore invalid JSON error bodies
+    }
+
+    if (!parsedJsonError && response.status >= 500) {
+      detail = `AgentCore API returned HTTP ${response.status}. Confirm the FastAPI server is running.`;
     }
 
     if (response.status === 401) {
@@ -155,6 +172,14 @@ export async function loginCustomerSession(payload: {
   const res = await apiRequest<LoginSessionResponse>("/api/v1/auth/customer/login", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+  cachedCsrfToken = res.csrf_token;
+  return res;
+}
+
+export async function startPublicDemoSession(): Promise<LoginSessionResponse> {
+  const res = await apiRequest<LoginSessionResponse>("/api/v1/auth/demo/session", {
+    method: "POST",
   });
   cachedCsrfToken = res.csrf_token;
   return res;

@@ -26,6 +26,7 @@ import {
   listSubscriptions,
   loginCustomerSession,
   logoutCustomerSession,
+  startPublicDemoSession,
   submitAgentRequest,
 } from "@/lib/api";
 import {
@@ -40,6 +41,7 @@ import type {
   OrderStatus,
   SubscriptionRead,
 } from "@/lib/types";
+import { AppFooter } from "./AppFooter";
 import { AppHeader } from "./AppHeader";
 import { StatusBadge } from "./StatusBadge";
 import { WorkflowTimeline } from "./WorkflowTimeline";
@@ -58,6 +60,7 @@ export function CustomerWorkspace() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
   const [cookieSessionActive, setCookieSessionActive] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<string>("development");
+  const [publicDemoMode, setPublicDemoMode] = useState<boolean>(false);
   const [tokenDraft, setTokenDraft] = useState<string>("");
   const [showAuthTokenBox, setShowAuthTokenBox] = useState<boolean>(false);
   const [orders, setOrders] = useState<OrderRead[]>([]);
@@ -184,11 +187,14 @@ export function CustomerWorkspace() {
     }
 
     let detectedAuthMode = "development";
+    let isPublicDemo = false;
     let cookieCustId: string | null = null;
     try {
       const session = await getSessionStatus();
       detectedAuthMode = session.auth_mode || "development";
+      isPublicDemo = Boolean(session.public_demo_mode);
       setAuthMode(detectedAuthMode);
+      setPublicDemoMode(isPublicDemo);
       if (session.customer?.authenticated) {
         setCookieSessionActive(true);
         cookieCustId = session.customer.customer_id;
@@ -199,7 +205,19 @@ export function CustomerWorkspace() {
       setCookieSessionActive(false);
     }
 
-    if (detectedAuthMode === "oidc_jwt" && !cookieCustId) {
+    if (isPublicDemo && !cookieCustId) {
+      try {
+        const started = await startPublicDemoSession();
+        setCookieSessionActive(true);
+        cookieCustId = started.customer_id;
+      } catch (err) {
+        handleApiError(err, "Unable to initialize isolated demo sandbox.");
+        setLoadingWorkspace(false);
+        return;
+      }
+    }
+
+    if (!isPublicDemo && detectedAuthMode === "oidc_jwt" && !cookieCustId) {
       setCustomers([]);
       setSelectedCustomerId("");
       setOrders([]);
@@ -217,7 +235,7 @@ export function CustomerWorkspace() {
       const allCustomers = await listCustomers();
       setCustomers(allCustomers);
       const savedId =
-        typeof window !== "undefined"
+        !isPublicDemo && typeof window !== "undefined"
           ? window.localStorage.getItem("agentcore_customer_id")
           : null;
       const initialId =
@@ -227,7 +245,7 @@ export function CustomerWorkspace() {
         "";
       setSelectedCustomerId(initialId);
       if (initialId) {
-        if (!cookieCustId) {
+        if (!cookieCustId && !isPublicDemo) {
           await loginCustomerSession({ customer_id: initialId })
             .then(() => setCookieSessionActive(true))
             .catch(() => setCookieSessionActive(false));
@@ -449,15 +467,31 @@ export function CustomerWorkspace() {
     }
   };
 
+  const handleResetDemoSandbox = async () => {
+    setErrorBanner(null);
+    setStatusBanner(null);
+    setChatHistory([]);
+    setLoadingWorkspace(true);
+    try {
+      await startPublicDemoSession();
+      setCookieSessionActive(true);
+      await bootstrap();
+      setStatusBanner("Started a fresh isolated demo sandbox with sample orders and subscription.");
+    } catch (err) {
+      handleApiError(err, "Failed to start a fresh demo sandbox.");
+      setLoadingWorkspace(false);
+    }
+  };
+
   const activeCustomer = customers.find((c) => c.id === selectedCustomerId) ?? null;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <AppHeader apiHealthy={apiHealthy} />
 
       <main
         id="main-content"
-        className="w-full space-y-6 px-4 py-6 sm:px-6 lg:px-8 xl:px-10"
+        className="w-full flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8 xl:px-10"
       >
         <div className="flex flex-col gap-5 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -466,18 +500,30 @@ export function CustomerWorkspace() {
                 Customer Account
               </h1>
               <p className="mt-1 text-sm text-slate-600">
-                Manage your orders, subscriptions, refunds, and cancellations.
+                Manage your simulated demo orders, subscriptions, refunds, and cancellations.
               </p>
             </div>
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-              <button
-                type="button"
-                onClick={() => setShowNewCustomer((v) => !v)}
-                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:flex-initial"
-              >
-                <UserPlus className="h-4 w-4" aria-hidden="true" />
-                <span>New Customer</span>
-              </button>
+              {publicDemoMode ? (
+                <button
+                  type="button"
+                  onClick={() => void handleResetDemoSandbox()}
+                  disabled={loadingWorkspace}
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:flex-initial"
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  <span>New Demo Sandbox</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowNewCustomer((v) => !v)}
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:flex-initial"
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  <span>New Customer</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void bootstrap()}
@@ -490,33 +536,49 @@ export function CustomerWorkspace() {
           </div>
 
           <div className="grid gap-5 border-t border-slate-100 pt-5 lg:grid-cols-12">
-            <div className="min-w-0 lg:col-span-5">
-              <label
-                htmlFor="customer-session-select"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-              >
-                {authMode === "oidc_jwt"
-                  ? "Authenticated Customer Account"
-                  : "Active Customer Session (Dev Mode)"}
-              </label>
-              <select
-                id="customer-session-select"
-                value={selectedCustomerId}
-                onChange={(e) => void handleSelectCustomer(e.target.value)}
-                disabled={loadingWorkspace || customers.length === 0}
-                className="mt-1.5 block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-100"
-              >
-                {customers.length === 0 ? (
-                  <option value="">No customers yet — create one</option>
-                ) : (
-                  customers.map((customer) => (
-                    <option key={customer.id} value={customer.id}>
-                      {customer.full_name} ({customer.email})
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
+            {!publicDemoMode ? (
+              <div className="min-w-0 lg:col-span-5">
+                <label
+                  htmlFor="customer-session-select"
+                  className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                >
+                  {authMode === "oidc_jwt"
+                    ? "Authenticated Customer Account"
+                    : "Active Customer Session (Dev Mode)"}
+                </label>
+                <select
+                  id="customer-session-select"
+                  value={selectedCustomerId}
+                  onChange={(e) => void handleSelectCustomer(e.target.value)}
+                  disabled={loadingWorkspace || customers.length === 0}
+                  className="mt-1.5 block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-100"
+                >
+                  {customers.length === 0 ? (
+                    <option value="">No customers yet — create one</option>
+                  ) : (
+                    customers.map((customer) => (
+                      <option key={customer.id} value={customer.id}>
+                        {customer.full_name} ({customer.email})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            ) : (
+              <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 lg:col-span-5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Isolated Sandbox Session
+                </p>
+                <p className="mt-1 text-sm font-medium text-slate-900">
+                  {activeCustomer
+                    ? activeCustomer.full_name
+                    : "Preparing isolated sandbox..."}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Scoped to this browser session only. Other visitors&apos; records are inaccessible.
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -535,7 +597,7 @@ export function CustomerWorkspace() {
                         void logoutCustomerSession().then(() => {
                           setCookieSessionActive(false);
                           setStatusBanner("Signed out of customer session.");
-                          if (authMode === "oidc_jwt") {
+                          if (authMode === "oidc_jwt" || publicDemoMode) {
                             setCustomers([]);
                             setSelectedCustomerId("");
                             setOrders([]);
@@ -544,7 +606,9 @@ export function CustomerWorkspace() {
                             setSelectedOrder(null);
                             setSelectedSubscription(null);
                             setSelectedThread(null);
-                            setShowAuthTokenBox(true);
+                            if (authMode === "oidc_jwt" && !publicDemoMode) {
+                              setShowAuthTokenBox(true);
+                            }
                           }
                         });
                       }}
@@ -606,7 +670,7 @@ export function CustomerWorkspace() {
             </div>
           </div>
 
-          {showNewCustomer && (
+          {!publicDemoMode && showNewCustomer && (
             <form
               onSubmit={(e) => void handleCreateCustomer(e)}
               className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-3"
@@ -1529,6 +1593,8 @@ export function CustomerWorkspace() {
             </section>
           </div>
       </main>
+
+      <AppFooter />
     </div>
   );
 }

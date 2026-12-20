@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShieldCheck, UserCheck, Briefcase } from "lucide-react";
+import { Briefcase, Home, ShieldCheck, UserCheck } from "lucide-react";
 
 interface AppHeaderProps {
-  apiHealthy: boolean | null;
+  apiHealthy?: boolean | null;
 }
 
 export function AppHeader({ apiHealthy }: AppHeaderProps) {
@@ -14,9 +14,15 @@ export function AppHeader({ apiHealthy }: AppHeaderProps) {
   const navItems = [
     {
       href: "/",
+      label: "Overview",
+      icon: Home,
+      active: pathname === "/",
+    },
+    {
+      href: "/workspace",
       label: "Customer Workspace",
       icon: UserCheck,
-      active: pathname === "/",
+      active: pathname.startsWith("/workspace"),
     },
     {
       href: "/operations",
@@ -68,28 +74,34 @@ export function AppHeader({ apiHealthy }: AppHeaderProps) {
             })}
           </nav>
 
-          <div
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
-            aria-live="polite"
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                apiHealthy === true
-                  ? "bg-emerald-600"
+          {apiHealthy !== undefined ? (
+            <div
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
+              aria-live="polite"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  apiHealthy === true
+                    ? "bg-emerald-600"
+                    : apiHealthy === false
+                      ? "bg-rose-600"
+                      : "bg-slate-400"
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {apiHealthy === true
+                  ? "API Online"
                   : apiHealthy === false
-                    ? "bg-rose-600"
-                    : "bg-slate-400"
-              }`}
-              aria-hidden="true"
-            />
-            <span>
-              {apiHealthy === true
-                ? "API Online"
-                : apiHealthy === false
-                  ? "API Offline"
-                  : "Checking API"}
+                    ? "API Offline"
+                    : "Checking API"}
+              </span>
+            </div>
+          ) : (
+            <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600">
+              Portfolio Demo
             </span>
-          </div>
+          )}
         </div>
       </div>
     </header>

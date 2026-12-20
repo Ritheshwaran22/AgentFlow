@@ -193,6 +193,7 @@ export interface LoginSessionResponse {
 
 export interface SessionStatusResponse {
   auth_mode: string;
+  public_demo_mode?: boolean;
   customer: CustomerSessionInfo | null;
   reviewer: ReviewerSessionInfo | null;
   csrf_token: string | null;

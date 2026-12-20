@@ -65,6 +65,9 @@ def client(db_session_factory, tmp_path: Path, monkeypatch):
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_agent_service] = override_get_agent_service
+    limiter = getattr(app.state, "rate_limiter", None)
+    if limiter is not None:
+        limiter.reset()
     try:
         with TestClient(app) as test_client:
             yield test_client

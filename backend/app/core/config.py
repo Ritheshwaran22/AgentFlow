@@ -59,6 +59,14 @@ class Settings(BaseSettings):
     mcp_port: int = 8001
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    # Public portfolio demo & HTTP rate limiting controls
+    public_demo_mode: bool = False
+    rate_limit_enabled: bool = True
+    rate_limit_window_seconds: int = 60
+    rate_limit_auth_max_requests: int = 30
+    rate_limit_write_max_requests: int = 60
+    rate_limit_read_max_requests: int = 240
+
     @property
     def is_production(self) -> bool:
         return self.environment.strip().lower() == "production"

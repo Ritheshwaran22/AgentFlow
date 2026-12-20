@@ -33,6 +33,7 @@ import type {
   ReviewerIdentityRead,
   WorkflowTraceRead,
 } from "@/lib/types";
+import { AppFooter } from "./AppFooter";
 import { AppHeader } from "./AppHeader";
 import { StatusBadge } from "./StatusBadge";
 import { WorkflowTimeline } from "./WorkflowTimeline";
@@ -240,10 +241,10 @@ export function OperationsDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <AppHeader apiHealthy={apiHealthy} />
 
-      <main id="main-content" className="w-full px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
+      <main id="main-content" className="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
         {errorBanner && (
           <div
             role="alert"
@@ -278,25 +279,20 @@ export function OperationsDashboard() {
                   Reviewer Authentication Required
                 </h1>
                 <p className="text-xs text-slate-500">
-                  Development-only token authentication for protected approval
-                  controls
+                  Protected operator authentication for approval queues and audit controls
                 </p>
               </div>
             </div>
 
             <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600">
               <p className="font-medium text-slate-800">
-                Security Notice (Development Auth)
+                Security Notice
               </p>
               <p className="mt-1">
-                Approval, queue, and audit endpoints enforce server-side
-                reviewer token verification via{" "}
-                <code className="font-mono text-slate-800">X-Reviewer-Token</code>
-                . Tokens are never stored in frontend source code—enter the
-                reviewer token configured in your backend{" "}
-                <code className="font-mono text-slate-800">backend/.env</code>{" "}
-                (<code className="font-mono text-slate-800">DEV_REVIEWER_TOKENS</code>
-                ).
+                Approval, queue, and audit endpoints enforce server-side reviewer
+                authentication exchanged into an{" "}
+                <code className="font-mono text-slate-800">HttpOnly</code> session cookie
+                with CSRF validation. Reviewer secrets are never exposed in frontend code.
               </p>
             </div>
 
@@ -967,6 +963,8 @@ export function OperationsDashboard() {
           </div>
         )}
       </main>
+
+      <AppFooter />
     </div>
   );
 }

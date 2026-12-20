@@ -20,6 +20,7 @@ from app.core.auth import (
     verify_session_cookie_token,
 )
 from app.core.config import settings
+from app.db.seed_demo import create_isolated_demo_customer_bundle
 from app.db.session import get_db
 from app.models.customer import Customer
 
@@ -63,6 +64,7 @@ class LoginSessionResponse(BaseModel):
 
 class SessionStatusResponse(BaseModel):
     auth_mode: str
+    public_demo_mode: bool = False
     customer: CustomerSessionInfo | None = None
     reviewer: ReviewerSessionInfo | None = None
     csrf_token: str | None = None
@@ -168,10 +170,10 @@ def customer_login(
         origin_auth = principal.auth_method
         token_exp = principal.token_exp
     else:
-        if mode == "oidc_jwt" or settings.is_production:
+        if mode == "oidc_jwt" or settings.is_production or settings.public_demo_mode:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="OIDC/JWT token is required for customer authentication.",
+                detail="OIDC/JWT token or isolated demo session is required for customer authentication.",
             )
         cid = (payload.customer_id or "").strip()
         if not cid:
@@ -249,6 +251,49 @@ def customer_logout(
     return {"logged_out": True}
 
 
+@router.post(
+    "/demo/session",
+    response_model=LoginSessionResponse,
+    summary="Create an isolated sandbox customer with sample demo data and an HttpOnly cookie",
+)
+def start_public_demo_session(
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+) -> LoginSessionResponse:
+    if not settings.public_demo_mode:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Isolated demo sandbox sessions are only available when PUBLIC_DEMO_MODE=true.",
+        )
+
+    demo_customer = create_isolated_demo_customer_bundle(db)
+    csrf_token = resolve_csrf_token_for_login(request)
+    cookie_value, exp_ts = create_session_cookie_token(
+        kind="customer",
+        subject=demo_customer.id,
+        role="customer",
+        customer_id=demo_customer.id,
+        origin_auth_method="dev_header",
+        csrf_token=csrf_token,
+    )
+    set_session_cookies(
+        response,
+        cookie_name=settings.cookie_customer_name,
+        session_token=cookie_value,
+        csrf_token=csrf_token,
+        exp_ts=exp_ts,
+    )
+    return LoginSessionResponse(
+        authenticated=True,
+        role="customer",
+        customer_id=demo_customer.id,
+        auth_method="cookie_session",
+        expires_at=datetime.fromtimestamp(exp_ts, tz=timezone.utc),
+        csrf_token=csrf_token,
+    )
+
+
 @router.get(
     "/session",
     response_model=SessionStatusResponse,
@@ -305,6 +350,7 @@ def get_session_status(
     csrf_cookie = request.cookies.get(settings.cookie_csrf_name)
     return SessionStatusResponse(
         auth_mode=settings.auth_mode,
+        public_demo_mode=settings.public_demo_mode,
         customer=customer_info,
         reviewer=reviewer_info,
         csrf_token=csrf_cookie if (customer_info or reviewer_info) else None,

@@ -260,3 +260,163 @@ def test_expired_and_tampered_cookie_sessions_rejected(
     finally:
         app.dependency_overrides.clear()
         service.close()
+
+
+def test_dev_reviewer_and_admin_token_login_roles_and_dashboard_access(
+    client: TestClient, db_session_factory
+):
+    now = datetime.now(timezone.utc)
+    with db_session_factory() as db:
+        cust = Customer(
+            id="ops-cust-1",
+            email="revflow@example.com",
+            full_name="Reviewer Flow User",
+        )
+        self_cust = Customer(
+            id="ops-lead",
+            email="selflead@example.com",
+            full_name="Self Approval Check",
+        )
+        db.add_all([cust, self_cust])
+        db.flush()
+        order = Order(
+            order_number="AC-REV-2400",
+            customer_id=cust.id,
+            item_name="Desk Chair",
+            amount=Decimal("2400.00"),
+            currency="INR",
+            status=OrderStatus.DELIVERED,
+            delivered_at=now - timedelta(days=1),
+        )
+        self_order = Order(
+            order_number="AC-SELF-2400",
+            customer_id=self_cust.id,
+            item_name="Desk Mat",
+            amount=Decimal("2400.00"),
+            currency="INR",
+            status=OrderStatus.DELIVERED,
+            delivered_at=now - timedelta(days=1),
+        )
+        db.add_all([order, self_order])
+        db.commit()
+
+    # Seed paused approval-required workflows
+    paused = client.post(
+        "/api/v1/agent/requests",
+        headers={"X-Customer-Id": "ops-cust-1"},
+        json={"customer_id": "ops-cust-1", "message": "Refund ₹2400 for AC-REV-2400"},
+    )
+    assert paused.status_code == 200 and paused.json()["status"] == "awaiting_approval"
+    thread_id = paused.json()["thread_id"]
+
+    self_paused = client.post(
+        "/api/v1/agent/requests",
+        headers={"X-Customer-Id": "ops-lead"},
+        json={"customer_id": "ops-lead", "message": "Refund ₹2400 for AC-SELF-2400"},
+    )
+    assert self_paused.status_code == 200 and self_paused.json()["status"] == "awaiting_approval"
+    self_thread_id = self_paused.json()["thread_id"]
+
+    # Missing/whitespace token and unauthenticated dashboard/approval calls are rejected (401)
+    assert client.get("/api/v1/agent/reviewer/me").status_code == 401
+    assert client.get("/api/v1/agent/executions").status_code == 401
+    assert client.post("/api/v1/auth/reviewer/login", json={"token": "   "}).status_code == 401
+    assert (
+        client.post(
+            f"/api/v1/agent/threads/{thread_id}/approval",
+            json={"approved": True},
+        ).status_code
+        == 401
+    )
+
+    # Customer cookie cannot authorize approval (401 missing reviewer cookie)
+    c_login = client.post("/api/v1/auth/customer/login", json={"customer_id": "ops-cust-1"})
+    assert c_login.status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/agent/threads/{thread_id}/approval",
+            headers={"X-CSRF-Token": c_login.json()["csrf_token"]},
+            json={"approved": True},
+        ).status_code
+        == 401
+    )
+    client.cookies.clear()
+
+    # Invalid token rejected (403)
+    bad_login = client.post("/api/v1/auth/reviewer/login", json={"token": "not-a-valid-token"})
+    assert bad_login.status_code == 403
+    assert "not an authorized reviewer" in bad_login.json()["detail"].lower()
+    assert (
+        client.get(
+            "/api/v1/agent/reviewer/me",
+            headers={"X-Reviewer-Token": "not-a-valid-token"},
+        ).status_code
+        == 403
+    )
+
+    # Valid reviewer token login (even with surrounding whitespace) assigns reviewer role
+    rev_login = client.post(
+        "/api/v1/auth/reviewer/login",
+        json={"token": "  dev-reviewer-token  "},
+    )
+    assert rev_login.status_code == 200
+    rev_data = rev_login.json()
+    assert rev_data["authenticated"] is True
+    assert rev_data["reviewer_id"] == "ops-lead"
+    assert rev_data["role"] == "reviewer"
+    rev_csrf = rev_data["csrf_token"]
+
+    # Subsequent dashboard GETs and protected approval POST succeed with localhost Origin + CSRF
+    assert client.get("/api/v1/agent/reviewer/me").json() == {
+        "reviewer_id": "ops-lead",
+        "role": "reviewer",
+    }
+    assert client.get("/api/v1/agent/threads?status=awaiting_approval").status_code == 200
+    assert client.get("/api/v1/agent/threads").status_code == 200
+    assert client.get("/api/v1/agent/executions").status_code == 200
+    assert client.get(f"/api/v1/agent/traces/{thread_id}").status_code == 200
+    assert client.get("/api/v1/agent/evaluations/latest").status_code == 200
+
+    # Self-approval prevention still rejects ops-lead approving ops-lead's thread (403)
+    self_res = client.post(
+        f"/api/v1/agent/threads/{self_thread_id}/approval",
+        headers={"X-CSRF-Token": rev_csrf, "Origin": "http://localhost:3000"},
+        json={"approved": True, "notes": "self attempt"},
+    )
+    assert self_res.status_code == 403
+
+    # Approving another customer's thread via localhost Origin + cookie + CSRF succeeds
+    ok_approve = client.post(
+        f"/api/v1/agent/threads/{thread_id}/approval",
+        headers={"X-CSRF-Token": rev_csrf, "Origin": "http://localhost:3000"},
+        json={"approved": True, "notes": "Verified from localhost dashboard"},
+    )
+    assert ok_approve.status_code == 200
+    assert ok_approve.json()["execution_result"]["overall_status"] == "succeeded"
+
+    # Logout revokes reviewer cookie session
+    assert (
+        client.post(
+            "/api/v1/auth/reviewer/logout",
+            headers={"X-CSRF-Token": rev_csrf, "Origin": "http://localhost:3000"},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/agent/executions").status_code == 401
+
+    # Valid admin token login parses second comma-separated entry and assigns admin role
+    client.cookies.clear()
+    admin_login = client.post(
+        "/api/v1/auth/reviewer/login",
+        json={"token": "dev-admin-token"},
+    )
+    assert admin_login.status_code == 200
+    admin_data = admin_login.json()
+    assert admin_data["reviewer_id"] == "sec-admin"
+    assert admin_data["role"] == "admin"
+    assert client.get("/api/v1/agent/reviewer/me").json() == {
+        "reviewer_id": "sec-admin",
+        "role": "admin",
+    }
+    assert client.get("/api/v1/agent/executions").status_code == 200
+

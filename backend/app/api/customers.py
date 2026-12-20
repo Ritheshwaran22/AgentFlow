@@ -10,6 +10,7 @@ from app.core.auth import (
     assert_customer_access,
     require_caller_principal,
 )
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.customer import Customer
 from app.schemas.customer import CustomerCreate, CustomerRead
@@ -23,6 +24,12 @@ def create_customer(
     db: Annotated[Session, Depends(get_db)],
     principal: Annotated[AuthPrincipal, Depends(require_caller_principal)],
 ) -> Customer:
+    if settings.public_demo_mode and principal.role == "customer":
+        raise HTTPException(
+            status_code=403,
+            detail="Arbitrary customer creation is disabled in public demo mode; launch an isolated demo session instead.",
+        )
+
     # In authenticated OIDC/JWT customer sessions, pin created customer ID to verified token customer_id if provided.
     if principal.auth_method == "oidc_jwt" and principal.role == "customer":
         customer_id = principal.customer_id

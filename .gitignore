@@ -1,17 +1,33 @@
+# Secrets & local environment overrides
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python / Backend
 .venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+
+# Local SQLite databases & logs
 *.db
 *.sqlite
 *.sqlite*
+*.log
+logs/
+
+# Frontend / Node build artifacts & OS files
 .DS_Store
 node_modules/
 .next/
+out/
 dist/
+build/
+coverage/
 *.tsbuildinfo
