@@ -2,6 +2,7 @@ export type OrderStatus = "placed" | "shipped" | "delivered" | "cancelled" | "re
 export type SubscriptionStatus = "active" | "paused" | "cancelled" | "expired";
 export type PolicyOutcome = "ALLOW" | "REQUIRE_APPROVAL" | "REJECT";
 export type ThreadStatus = "awaiting_approval" | "completed";
+export type DemoPersona = "ananya" | "rohan" | "meera";
 
 export interface CustomerRead {
   id: string;

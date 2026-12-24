@@ -9,6 +9,7 @@ class AgentState(TypedDict, total=False):
     customer_request: str
     actor: dict[str, Any]
     evaluated_at: str | None
+    force_deterministic: bool
 
     extracted_intent: dict[str, Any] | None
     intent_valid: bool

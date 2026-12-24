@@ -95,6 +95,7 @@ class AgentOrchestrationService:
         thread_id: str | None = None,
         actor: PolicyActor | None = None,
         evaluated_at: datetime | None = None,
+        force_deterministic: bool = False,
     ) -> AgentRunResponse:
         resolved_thread_id = thread_id or f"thread-{uuid4()}"
         correlation_id = get_correlation_id() or f"corr-{uuid4()}"
@@ -108,6 +109,7 @@ class AgentOrchestrationService:
             "customer_request": message,
             "actor": (actor or PolicyActor()).model_dump(mode="json"),
             "evaluated_at": evaluated_at.isoformat() if evaluated_at else None,
+            "force_deterministic": force_deterministic,
             "correlation_id": correlation_id,
         }
         started = time.perf_counter()

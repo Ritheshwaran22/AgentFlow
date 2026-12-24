@@ -8,6 +8,7 @@ import {
   KeyRound,
   LogOut,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   ThumbsDown,
@@ -23,6 +24,7 @@ import {
   listExecutionAudit,
   loginReviewerSession,
   logoutReviewerSession,
+  restoreOperationsDemoData,
   submitApprovalDecision,
 } from "@/lib/api";
 import { formatMoney, formatTimestamp } from "@/lib/format";
@@ -45,7 +47,8 @@ export function OperationsDashboard() {
   const [tokenInput, setTokenInput] = useState<string>("");
   const [showToken, setShowToken] = useState<boolean>(false);
   const [reviewer, setReviewer] = useState<ReviewerIdentityRead | null>(null);
-  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
+  const [publicDemoMode, setPublicDemoMode] = useState<boolean>(false);
+  const [restoringDemo, setRestoringDemo] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<OpsTab>("queue");
@@ -99,7 +102,6 @@ export function OperationsDashboard() {
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setReviewer(null);
-        setSessionExpiresAt(null);
         setSelectedTrace(null);
         setErrorBanner(
           `Reviewer session expired or unauthorized (HTTP ${err.status}). Please sign in again.`
@@ -123,12 +125,12 @@ export function OperationsDashboard() {
 
     void getSessionStatus()
       .then((session) => {
+        setPublicDemoMode(Boolean(session.public_demo_mode));
         if (session.reviewer?.authenticated) {
           setReviewer({
             reviewer_id: session.reviewer.reviewer_id,
             role: session.reviewer.role,
           });
-          setSessionExpiresAt(session.reviewer.expires_at);
           void loadDashboardData();
         }
       })
@@ -173,12 +175,10 @@ export function OperationsDashboard() {
       setTokenInput("");
       if (res.reviewer_id && (res.role === "reviewer" || res.role === "admin")) {
         setReviewer({ reviewer_id: res.reviewer_id, role: res.role });
-        setSessionExpiresAt(res.expires_at);
         await loadDashboardData();
       }
     } catch (err) {
       setReviewer(null);
-      setSessionExpiresAt(null);
       setErrorBanner(
         err instanceof ApiError
           ? err.detail
@@ -196,7 +196,6 @@ export function OperationsDashboard() {
       // Clear local UI state regardless of server cookie expiry
     }
     setReviewer(null);
-    setSessionExpiresAt(null);
     setPendingThreads([]);
     setAllThreads([]);
     setAuditRows([]);
@@ -228,7 +227,6 @@ export function OperationsDashboard() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setReviewer(null);
-        setSessionExpiresAt(null);
       }
       setErrorBanner(
         err instanceof ApiError
@@ -237,6 +235,26 @@ export function OperationsDashboard() {
       );
     } finally {
       setSubmittingDecision(false);
+    }
+  };
+
+  const handleRestoreDemo = async () => {
+    if (!reviewer) return;
+    setErrorBanner(null);
+    setStatusBanner(null);
+    setRestoringDemo(true);
+    try {
+      await restoreOperationsDemoData();
+      await loadDashboardData();
+      setStatusBanner("Sample approval queue and operational audit records restored.");
+    } catch (err) {
+      setErrorBanner(
+        err instanceof ApiError
+          ? err.detail
+          : "Failed to restore baseline sample records."
+      );
+    } finally {
+      setRestoringDemo(false);
     }
   };
 
@@ -269,31 +287,19 @@ export function OperationsDashboard() {
         )}
 
         {!reviewer ? (
-          <section className="mx-auto max-w-lg rounded-xl border border-slate-200 bg-white p-6">
+          <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-6">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-800">
                 <KeyRound className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
                 <h1 className="text-lg font-semibold text-slate-900">
-                  Reviewer Authentication Required
+                  Reviewer Sign-In
                 </h1>
                 <p className="text-xs text-slate-500">
-                  Protected operator authentication for approval queues and audit controls
+                  Sign in to review pending approvals and operational audit records
                 </p>
               </div>
-            </div>
-
-            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600">
-              <p className="font-medium text-slate-800">
-                Security Notice
-              </p>
-              <p className="mt-1">
-                Approval, queue, and audit endpoints enforce server-side reviewer
-                authentication exchanged into an{" "}
-                <code className="font-mono text-slate-800">HttpOnly</code> session cookie
-                with CSRF validation. Reviewer secrets are never exposed in frontend code.
-              </p>
             </div>
 
             <form
@@ -316,7 +322,7 @@ export function OperationsDashboard() {
                     autoComplete="current-password"
                     value={tokenInput}
                     onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder="Enter backend reviewer token"
+                    placeholder="Enter reviewer access token"
                     className="block w-full min-h-[42px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                   />
                   <button
@@ -340,9 +346,13 @@ export function OperationsDashboard() {
                 disabled={authLoading}
                 className="inline-flex min-h-[42px] w-full items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
               >
-                {authLoading ? "Verifying with Backend..." : "Sign In as Reviewer"}
+                {authLoading ? "Signing In..." : "Sign In"}
               </button>
             </form>
+
+            <p className="mt-4 text-xs text-slate-500">
+              Protected by server-verified reviewer credentials. Sample records and approvals are simulated.
+            </p>
           </section>
         ) : (
           <div className="space-y-6">
@@ -350,11 +360,10 @@ export function OperationsDashboard() {
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
               <div>
                 <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                  Operations Reviewer Dashboard
+                  Operations Dashboard
                 </h1>
                 <p className="mt-0.5 text-sm text-slate-600">
-                  Authorize high-risk operations paused by deterministic policy
-                  and inspect execution audit records.
+                  Review pending requests, record approval decisions, and inspect operational history (all actions are simulated).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -362,9 +371,19 @@ export function OperationsDashboard() {
                   <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   <span>
                     Reviewer: <strong>{reviewer.reviewer_id}</strong> ({reviewer.role})
-                    {sessionExpiresAt ? ` · HttpOnly cookie active` : ""}
                   </span>
                 </div>
+                {publicDemoMode && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRestoreDemo()}
+                    disabled={restoringDemo || loadingData}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{restoringDemo ? "Restoring..." : "Restore Sample Data"}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void loadDashboardData()}
@@ -397,7 +416,7 @@ export function OperationsDashboard() {
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Total Workflow Threads
+                  Total Requests
                 </p>
                 <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
                   {allThreads.length}
@@ -405,7 +424,7 @@ export function OperationsDashboard() {
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Simulated Executions Logged
+                  Audit Records
                 </p>
                 <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
                   {auditRows.length}
@@ -418,8 +437,8 @@ export function OperationsDashboard() {
               {(
                 [
                   ["queue", `Pending Approvals (${pendingThreads.length})`],
-                  ["threads", `All Threads (${allThreads.length})`],
-                  ["audit", `Execution Audit Trail (${auditRows.length})`],
+                  ["threads", `All Requests (${allThreads.length})`],
+                  ["audit", `Audit Trail (${auditRows.length})`],
                   ["evaluation", "Evaluation Report"],
                 ] as const
               ).map(([id, label]) => (
@@ -447,11 +466,11 @@ export function OperationsDashboard() {
                   <h2 className="text-base font-semibold text-slate-900">
                     {activeTab === "queue"
                       ? "Awaiting Human Review"
-                      : "All Persisted Workflow Threads"}
+                      : "All Customer Requests"}
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Select a thread to inspect customer context, policy verdict,
-                    and timeline.
+                    Select a request to inspect customer details, policy
+                    outcome, and processing stages.
                   </p>
 
                   {(() => {
@@ -469,7 +488,7 @@ export function OperationsDashboard() {
                         <div className="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
                           {activeTab === "queue"
                             ? "No requests are currently awaiting human approval."
-                            : "No workflow threads recorded yet."}
+                            : "No requests recorded yet."}
                         </div>
                       );
                     }
@@ -588,7 +607,7 @@ export function OperationsDashboard() {
 
                         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
                           <p className="font-semibold uppercase tracking-wide text-slate-500">
-                            Deterministic Policy Verdict
+                            Policy Decision
                           </p>
                           {selectedThread.policy_decision ? (
                             <div className="mt-1.5 space-y-1.5">
@@ -616,7 +635,7 @@ export function OperationsDashboard() {
                       {selectedThread.retrieved_context && (
                         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
                           <p className="font-semibold uppercase tracking-wide text-slate-500">
-                            Retrieved Customer &amp; Order Context (MCP Read Tools)
+                            Customer &amp; Order Context
                           </p>
                           <pre className="mt-2 overflow-x-auto font-mono text-[11px] text-slate-700">
                             {JSON.stringify(
@@ -631,13 +650,11 @@ export function OperationsDashboard() {
                       {selectedThread.status === "awaiting_approval" && (
                         <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
                           <h3 className="text-sm font-semibold text-slate-900">
-                            Reviewer Decision Controls
+                            Reviewer Decision
                           </h3>
                           <p className="mt-0.5 text-xs text-slate-600">
-                            Acting as server-verified reviewer{" "}
-                            <strong>{reviewer.reviewer_id}</strong>. Approving
-                            issues a signed approval proof and resumes LangGraph
-                            execution through controlled MCP operational tools.
+                            Signed in as <strong>{reviewer.reviewer_id}</strong>.
+                            Approving authorizes and completes the simulated operation.
                           </p>
 
                           <div className="mt-3">
@@ -692,7 +709,7 @@ export function OperationsDashboard() {
 
                       <div>
                         <h3 className="mb-3 text-sm font-semibold text-slate-900">
-                          Agent Execution Visibility Timeline
+                          Request Processing Timeline
                         </h3>
                         <WorkflowTimeline run={selectedThread} technicalDetails />
                       </div>
@@ -700,7 +717,7 @@ export function OperationsDashboard() {
                       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="font-semibold uppercase tracking-wide text-slate-600">
-                            Persisted Execution Trace
+                            Processing Log
                           </p>
                           {selectedTrace && (
                             <span className="font-mono text-[11px] text-slate-600">
@@ -716,13 +733,13 @@ export function OperationsDashboard() {
                           </p>
                         ) : !selectedTrace ? (
                           <p className="mt-2 text-slate-500">
-                            No trace record persisted for this thread yet.
+                            No processing trace recorded for this request yet.
                           </p>
                         ) : (
                           <div className="mt-2.5 space-y-2.5">
                             <div>
                               <span className="font-medium text-slate-700">
-                                Node transitions:
+                                Stages:
                               </span>
                               <div className="mt-1 flex flex-wrap gap-1.5">
                                 {selectedTrace.node_transitions.map(
@@ -741,7 +758,7 @@ export function OperationsDashboard() {
                             {selectedTrace.mcp_tool_calls.length > 0 && (
                               <div>
                                 <span className="font-medium text-slate-700">
-                                  MCP tool calls:
+                                  Operations run:
                                 </span>
                                 <div className="mt-1 flex flex-wrap gap-1.5">
                                   {selectedTrace.mcp_tool_calls.map(
@@ -774,12 +791,10 @@ export function OperationsDashboard() {
               /* Execution & Audit Trail Table */
               <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                 <h2 className="text-base font-semibold text-slate-900">
-                  Simulated Execution &amp; Idempotency Audit Trail
+                  Operational Audit History
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Immutable database records from{" "}
-                  <code className="font-mono">action_executions</code> showing
-                  unique idempotency and operation lock keys.
+                  Immutable simulated operation logs with duplicate-protection references.
                 </p>
 
                 {auditRows.length === 0 ? (

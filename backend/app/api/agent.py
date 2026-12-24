@@ -13,7 +13,8 @@ from app.core.auth import (
     require_caller_principal,
     resolve_reviewer_from_request,
 )
-from app.core.config import BACKEND_DIR
+from app.core.config import BACKEND_DIR, settings
+from app.db.seed_demo import restore_demo_baseline
 from app.db.session import get_db
 from app.models.execution import ActionExecution
 from app.models.trace import WorkflowTrace
@@ -262,3 +263,24 @@ def get_latest_evaluation_report(
         available=True,
         report=json.loads(report_path.read_text(encoding="utf-8")),
     )
+
+
+@router.post(
+    "/demo/restore",
+    summary="Safely restore baseline demo customers and approval workflows (requires reviewer auth)",
+)
+def restore_operations_demo_data(
+    service: Annotated[AgentOrchestrationService, Depends(get_agent_service)],
+    _reviewer: Annotated[ReviewerPrincipal, Depends(require_authorized_reviewer)],
+) -> dict[str, int | bool]:
+    if not settings.public_demo_mode and settings.is_production:
+        raise HTTPException(
+            status_code=403,
+            detail="Demo baseline restore is disabled in non-demo production environments.",
+        )
+    summary = restore_demo_baseline(agent_service=service)
+    return {
+        "restored": True,
+        "seeded_records": summary["seeded_records"],
+        "baseline_threads": summary["baseline_threads"],
+    }

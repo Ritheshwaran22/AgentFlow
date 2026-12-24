@@ -17,6 +17,7 @@ from app.core.logging import configure_logging, get_logger, set_correlation_id
 from app.core.rate_limit import SlidingWindowRateLimiter, resolve_client_ip
 from app.db.checkpointer import CheckpointerConnectionError
 from app.db.migrations import upgrade_database_safely
+from app.db.seed_demo import ensure_demo_baseline_seeded
 from app.db.session import SessionLocal, engine
 from app.services.agent_service import AgentOrchestrationService
 
@@ -96,6 +97,16 @@ def ensure_runtime_initialized(
                 fastapi_app.state.mcp_http_app = mcp_http_app
                 _mount_mcp_app(fastapi_app, mcp_http_app)
 
+            if (
+                include_agent
+                and settings.public_demo_mode
+                and not getattr(fastapi_app.state, "demo_baseline_seeded", False)
+            ):
+                ensure_demo_baseline_seeded(
+                    agent_service=getattr(fastapi_app.state, "agent_service", None)
+                )
+                fastapi_app.state.demo_baseline_seeded = True
+
             fastapi_app.state.startup_error = None
             fastapi_app.state.runtime_initialized = True
         except (
@@ -141,6 +152,7 @@ async def lifespan(fastapi_app: FastAPI):
         fastapi_app.state.mcp_http_app = None
         fastapi_app.state.schema_initialized = False
         fastapi_app.state.runtime_initialized = False
+        fastapi_app.state.demo_baseline_seeded = False
         fastapi_app.state.startup_error = None
         fastapi_app.state.security_config_error = None
 

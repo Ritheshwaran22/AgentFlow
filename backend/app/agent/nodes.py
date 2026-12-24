@@ -10,6 +10,7 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
 from app.agent.intent import (
+    DeterministicFallbackLLMClient,
     ExtractedIntent,
     IntentType,
     LLMClient,
@@ -185,8 +186,13 @@ def make_nodes(deps: WorkflowDependencies) -> dict[str, Callable[[AgentState], d
 
     def triage(state: AgentState) -> dict[str, Any]:
         started = time.perf_counter()
+        active_llm = (
+            DeterministicFallbackLLMClient()
+            if state.get("force_deterministic")
+            else deps.llm_client
+        )
         intent, source, error, token_usage = extract_intent_with_usage(
-            state["customer_request"], llm_client=deps.llm_client
+            state["customer_request"], llm_client=active_llm
         )
         if intent is None:
             return {

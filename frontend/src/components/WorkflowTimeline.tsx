@@ -90,7 +90,7 @@ function deriveTimeline(
           : "Account records verified",
         state: "completed",
         detail: technicalDetails
-          ? "Retrieved via MCP read tools prior to policy evaluation."
+          ? "Verified account, order, subscription, and refund history prior to policy evaluation."
           : "Account, order/subscription, and refund history checked.",
       };
     } else {
@@ -114,7 +114,7 @@ function deriveTimeline(
           : "Account records verified",
         state: "completed",
         detail: technicalDetails
-          ? `Retrieved via MCP read tools: ${summary}.`
+          ? `Verified account context: ${summary}.`
           : `Account records checked: ${summary}.`,
       };
     }
@@ -158,7 +158,7 @@ function deriveTimeline(
       state: "skipped",
       detail: rejectedByPolicy
         ? technicalDetails
-          ? "Not applicable — rejected deterministically by policy."
+          ? "Not applicable — rejected by policy rules."
           : "Not required — request did not meet eligibility rules."
         : decision?.outcome === "ALLOW"
           ? technicalDetails
@@ -172,7 +172,7 @@ function deriveTimeline(
       title: technicalDetails ? "Human approval required" : "Approval required",
       state: "pending",
       detail: technicalDetails
-        ? "Paused at durable LangGraph interrupt awaiting an authorized reviewer."
+        ? "Paused awaiting authorized reviewer decision."
         : "Waiting for an authorized reviewer to approve this request.",
     };
   } else if (run.approval_status === "approved") {
@@ -284,11 +284,7 @@ export function WorkflowTimeline({
   return (
     <ol
       className="space-y-3"
-      aria-label={
-        technicalDetails
-          ? "Agent execution timeline"
-          : "Request processing timeline"
-      }
+      aria-label="Request processing timeline"
     >
       {steps.map((step) => (
         <li

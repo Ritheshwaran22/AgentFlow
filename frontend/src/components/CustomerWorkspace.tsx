@@ -8,6 +8,7 @@ import {
   FileText,
   Plus,
   RefreshCw,
+  RotateCcw,
   Send,
   ShieldAlert,
   UserPlus,
@@ -26,6 +27,7 @@ import {
   listSubscriptions,
   loginCustomerSession,
   logoutCustomerSession,
+  resetPublicDemoSession,
   startPublicDemoSession,
   submitAgentRequest,
 } from "@/lib/api";
@@ -37,6 +39,7 @@ import {
 import type {
   AgentRunResponse,
   CustomerRead,
+  DemoPersona,
   OrderRead,
   OrderStatus,
   SubscriptionRead,
@@ -61,6 +64,7 @@ export function CustomerWorkspace() {
   const [cookieSessionActive, setCookieSessionActive] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<string>("development");
   const [publicDemoMode, setPublicDemoMode] = useState<boolean>(false);
+  const [demoPersona, setDemoPersona] = useState<DemoPersona>("ananya");
   const [tokenDraft, setTokenDraft] = useState<string>("");
   const [showAuthTokenBox, setShowAuthTokenBox] = useState<boolean>(false);
   const [orders, setOrders] = useState<OrderRead[]>([]);
@@ -211,7 +215,7 @@ export function CustomerWorkspace() {
         setCookieSessionActive(true);
         cookieCustId = started.customer_id;
       } catch (err) {
-        handleApiError(err, "Unable to initialize isolated demo sandbox.");
+        handleApiError(err, "Unable to initialize sample customer session.");
         setLoadingWorkspace(false);
         return;
       }
@@ -243,6 +247,13 @@ export function CustomerWorkspace() {
         allCustomers.find((c) => c.id === savedId)?.id ??
         allCustomers[0]?.id ??
         "";
+      const initialCustomer = allCustomers.find((c) => c.id === initialId);
+      if (initialCustomer && isPublicDemo) {
+        const lowerName = initialCustomer.full_name.toLowerCase();
+        if (lowerName.includes("rohan")) setDemoPersona("rohan");
+        else if (lowerName.includes("meera")) setDemoPersona("meera");
+        else setDemoPersona("ananya");
+      }
       setSelectedCustomerId(initialId);
       if (initialId) {
         if (!cookieCustId && !isPublicDemo) {
@@ -467,18 +478,39 @@ export function CustomerWorkspace() {
     }
   };
 
-  const handleResetDemoSandbox = async () => {
+  const handleRestoreSampleData = async () => {
     setErrorBanner(null);
     setStatusBanner(null);
     setChatHistory([]);
     setLoadingWorkspace(true);
     try {
-      await startPublicDemoSession();
+      if (cookieSessionActive) {
+        await resetPublicDemoSession(demoPersona);
+      } else {
+        await startPublicDemoSession(demoPersona);
+      }
       setCookieSessionActive(true);
       await bootstrap();
-      setStatusBanner("Started a fresh isolated demo sandbox with sample orders and subscription.");
+      setStatusBanner("Sample dataset restored for your current session.");
     } catch (err) {
-      handleApiError(err, "Failed to start a fresh demo sandbox.");
+      handleApiError(err, "Failed to restore sample dataset.");
+      setLoadingWorkspace(false);
+    }
+  };
+
+  const handleSwitchDemoPersona = async (persona: DemoPersona) => {
+    setDemoPersona(persona);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    setChatHistory([]);
+    setLoadingWorkspace(true);
+    try {
+      await startPublicDemoSession(persona);
+      setCookieSessionActive(true);
+      await bootstrap();
+      setStatusBanner("Switched to isolated sample customer account.");
+    } catch (err) {
+      handleApiError(err, "Failed to switch sample customer account.");
       setLoadingWorkspace(false);
     }
   };
@@ -500,19 +532,19 @@ export function CustomerWorkspace() {
                 Customer Account
               </h1>
               <p className="mt-1 text-sm text-slate-600">
-                Manage your simulated demo orders, subscriptions, refunds, and cancellations.
+                Review sample orders, manage subscriptions, and submit refund or cancellation requests (all transactions are simulated).
               </p>
             </div>
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-              {publicDemoMode ? (
+              {loadingWorkspace ? null : publicDemoMode ? (
                 <button
                   type="button"
-                  onClick={() => void handleResetDemoSandbox()}
-                  disabled={loadingWorkspace}
-                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:flex-initial"
+                  onClick={() => void handleRestoreSampleData()}
+                  disabled={loadingWorkspace || submittingRequest}
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 sm:flex-initial"
                 >
-                  <UserPlus className="h-4 w-4" aria-hidden="true" />
-                  <span>New Demo Sandbox</span>
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  <span>Restore Sample Data</span>
                 </button>
               ) : (
                 <button
@@ -527,7 +559,8 @@ export function CustomerWorkspace() {
               <button
                 type="button"
                 onClick={() => void bootstrap()}
-                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:flex-initial"
+                disabled={loadingWorkspace}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 sm:flex-initial"
               >
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 <span>Refresh</span>
@@ -536,15 +569,17 @@ export function CustomerWorkspace() {
           </div>
 
           <div className="grid gap-5 border-t border-slate-100 pt-5 lg:grid-cols-12">
-            {!publicDemoMode ? (
+            {loadingWorkspace ? (
+              <div className="lg:col-span-12 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
+                Loading account session...
+              </div>
+            ) : !publicDemoMode ? (
               <div className="min-w-0 lg:col-span-5">
                 <label
                   htmlFor="customer-session-select"
                   className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
                 >
-                  {authMode === "oidc_jwt"
-                    ? "Authenticated Customer Account"
-                    : "Active Customer Session (Dev Mode)"}
+                  Customer Account
                 </label>
                 <select
                   id="customer-session-select"
@@ -554,7 +589,7 @@ export function CustomerWorkspace() {
                   className="mt-1.5 block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-100"
                 >
                   {customers.length === 0 ? (
-                    <option value="">No customers yet — create one</option>
+                    <option value="">No customer accounts available</option>
                   ) : (
                     customers.map((customer) => (
                       <option key={customer.id} value={customer.id}>
@@ -565,30 +600,52 @@ export function CustomerWorkspace() {
                 </select>
               </div>
             ) : (
-              <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 lg:col-span-5">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Isolated Sandbox Session
-                </p>
-                <p className="mt-1 text-sm font-medium text-slate-900">
-                  {activeCustomer
-                    ? activeCustomer.full_name
-                    : "Preparing isolated sandbox..."}
-                </p>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Scoped to this browser session only. Other visitors&apos; records are inaccessible.
-                </p>
+              <div className="min-w-0 lg:col-span-5">
+                <label
+                  htmlFor="demo-persona-select"
+                  className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                >
+                  Sample Account
+                </label>
+                <select
+                  id="demo-persona-select"
+                  value={demoPersona}
+                  onChange={(e) =>
+                    void handleSwitchDemoPersona(e.target.value as DemoPersona)
+                  }
+                  disabled={loadingWorkspace || submittingRequest}
+                  className="mt-1.5 block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-100"
+                >
+                  <option value="ananya">
+                    Ananya Sharma (Balanced Orders &amp; Active Plan)
+                  </option>
+                  <option value="rohan">
+                    Rohan Kulkarni (In-Transit Order &amp; High-Value Review)
+                  </option>
+                  <option value="meera">
+                    Meera Nair (Repeated Refund Risk Scenario)
+                  </option>
+                </select>
               </div>
             )}
 
-            <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 lg:col-span-7">
+              {!loadingWorkspace && (
+                <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-medium text-slate-800">
-                  {cookieSessionActive
-                    ? "Active Customer Session"
-                    : authMode === "oidc_jwt"
-                      ? "Sign In Required"
-                      : "Customer Session (Development Mode)"}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-medium text-slate-800">
+                    {cookieSessionActive
+                      ? "Active Session"
+                      : authMode === "oidc_jwt"
+                        ? "Sign In Required"
+                        : "Customer Session"}
+                  </p>
+                  {publicDemoMode && (
+                    <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      Simulated Demo
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-3">
                   {cookieSessionActive && (
                     <button
@@ -614,28 +671,32 @@ export function CustomerWorkspace() {
                       }}
                       className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
                     >
-                      Sign Out Session
+                      Sign Out
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setShowAuthTokenBox((v) => !v)}
-                    className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
-                  >
-                    {showAuthTokenBox
-                      ? "Hide Token Sign-In"
-                      : "Sign In with Token"}
-                  </button>
+                  {!loadingWorkspace && !publicDemoMode && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAuthTokenBox((v) => !v)}
+                      className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
+                    >
+                      {showAuthTokenBox ? "Hide Access Sign-In" : "Access Token"}
+                    </button>
+                  )}
                 </div>
               </div>
               <p>
                 {activeCustomer
-                  ? `Signed in as ${activeCustomer.full_name} (${activeCustomer.email}).`
+                  ? publicDemoMode
+                    ? `${activeCustomer.full_name} — sample data isolated to this browser session.`
+                    : `Signed in as ${activeCustomer.full_name} (${activeCustomer.email}).`
                   : authMode === "oidc_jwt"
-                    ? "Sign in with your account token to view orders and submit requests."
-                    : "Select or create a customer account to begin."}
+                    ? "Sign in with your access token to view orders and submit requests."
+                    : publicDemoMode
+                      ? "Click Restore Sample Data to start a fresh sample customer session."
+                      : "Select or create a customer account to begin."}
               </p>
-              {showAuthTokenBox && (
+              {!publicDemoMode && showAuthTokenBox && (
                 <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
                   <input
                     type="password"
@@ -667,7 +728,8 @@ export function CustomerWorkspace() {
                   </button>
                 </div>
               )}
-            </div>
+              </div>
+              )}
           </div>
 
           {!publicDemoMode && showNewCustomer && (
@@ -763,25 +825,27 @@ export function CustomerWorkspace() {
                   Select an order to view details or start a refund.
                 </p>
               </div>
-              <button
-                type="button"
-                aria-expanded={showSeedTools}
-                aria-controls="dev-seed-panel"
-                onClick={() => setShowSeedTools((v) => !v)}
-                disabled={!selectedCustomerId}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Add Test Record</span>
-                {showSeedTools ? (
-                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
+              {!loadingWorkspace && !publicDemoMode && (
+                <button
+                  type="button"
+                  aria-expanded={showSeedTools}
+                  aria-controls="dev-seed-panel"
+                  onClick={() => setShowSeedTools((v) => !v)}
+                  disabled={!selectedCustomerId}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Add Order / Plan</span>
+                  {showSeedTools ? (
+                    <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              )}
             </div>
 
-              {showSeedTools && selectedCustomerId && (
+              {!publicDemoMode && showSeedTools && selectedCustomerId && (
                 <div
                   id="dev-seed-panel"
                   className="mt-4 grid gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2"
@@ -959,12 +1023,11 @@ export function CustomerWorkspace() {
                 </div>
               )}
 
-              {loadingCustomerData ? (
+              {loadingWorkspace || loadingCustomerData ? (
                 <p className="mt-4 text-sm text-slate-500">Loading orders...</p>
               ) : orders.length === 0 ? (
                 <div className="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
-                  No orders found for this customer. Use &ldquo;Add Test Record&rdquo; above
-                  to create one.
+                  No orders found for this customer account.
                 </div>
               ) : (
                 <div
@@ -1094,7 +1157,11 @@ export function CustomerWorkspace() {
                 View active plans or request a cancellation.
               </p>
 
-              {subscriptions.length === 0 ? (
+              {loadingWorkspace || loadingCustomerData ? (
+                <p className="mt-4 text-sm text-slate-500">
+                  Loading subscriptions...
+                </p>
+              ) : subscriptions.length === 0 ? (
                 <div className="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-sm text-slate-600">
                   No subscriptions found for this customer.
                 </div>
@@ -1505,7 +1572,9 @@ export function CustomerWorkspace() {
                 )}
               </div>
 
-              {threads.length === 0 ? (
+              {loadingWorkspace || loadingCustomerData ? (
+                <p className="mt-4 text-sm text-slate-500">Loading requests...</p>
+              ) : threads.length === 0 ? (
                 <div className="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
                   No requests submitted yet. Submit a request to get started.
                 </div>

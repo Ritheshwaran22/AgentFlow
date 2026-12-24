@@ -3,15 +3,18 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.agent import get_agent_service
 from app.core.auth import (
+    AuthPrincipal,
     _is_jwt_like,
     authenticate_reviewer_token,
     create_session_cookie_token,
     is_session_revoked,
+    require_caller_principal,
     resolve_csrf_token_for_login,
     revoke_session,
     set_session_cookies,
@@ -20,9 +23,14 @@ from app.core.auth import (
     verify_session_cookie_token,
 )
 from app.core.config import settings
-from app.db.seed_demo import create_isolated_demo_customer_bundle
+from app.db.seed_demo import (
+    DemoPersona,
+    create_isolated_demo_customer_bundle,
+    reset_visitor_demo_sandbox,
+)
 from app.db.session import get_db
 from app.models.customer import Customer
+from app.services.agent_service import AgentOrchestrationService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -34,6 +42,10 @@ class ReviewerLoginRequest(BaseModel):
 class CustomerLoginRequest(BaseModel):
     token: str | None = Field(default=None, max_length=4096)
     customer_id: str | None = Field(default=None, max_length=64)
+
+
+class DemoSessionRequest(BaseModel):
+    persona: DemoPersona = "ananya"
 
 
 class ReviewerSessionInfo(BaseModel):
@@ -260,6 +272,8 @@ def start_public_demo_session(
     request: Request,
     response: Response,
     db: Annotated[Session, Depends(get_db)],
+    service: Annotated[AgentOrchestrationService, Depends(get_agent_service)],
+    payload: Annotated[DemoSessionRequest | None, Body()] = None,
 ) -> LoginSessionResponse:
     if not settings.public_demo_mode:
         raise HTTPException(
@@ -267,7 +281,80 @@ def start_public_demo_session(
             detail="Isolated demo sandbox sessions are only available when PUBLIC_DEMO_MODE=true.",
         )
 
-    demo_customer = create_isolated_demo_customer_bundle(db)
+    persona = payload.persona if payload is not None else "ananya"
+    demo_customer = create_isolated_demo_customer_bundle(
+        db, persona=persona, agent_service=service
+    )
+    csrf_token = resolve_csrf_token_for_login(request)
+    cookie_value, exp_ts = create_session_cookie_token(
+        kind="customer",
+        subject=demo_customer.id,
+        role="customer",
+        customer_id=demo_customer.id,
+        origin_auth_method="dev_header",
+        csrf_token=csrf_token,
+    )
+    set_session_cookies(
+        response,
+        cookie_name=settings.cookie_customer_name,
+        session_token=cookie_value,
+        csrf_token=csrf_token,
+        exp_ts=exp_ts,
+    )
+    return LoginSessionResponse(
+        authenticated=True,
+        role="customer",
+        customer_id=demo_customer.id,
+        auth_method="cookie_session",
+        expires_at=datetime.fromtimestamp(exp_ts, tz=timezone.utc),
+        csrf_token=csrf_token,
+    )
+
+
+@router.post(
+    "/demo/reset",
+    response_model=LoginSessionResponse,
+    summary="Safely restore the caller's isolated demo sandbox to original sample records",
+)
+def reset_public_demo_session(
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    service: Annotated[AgentOrchestrationService, Depends(get_agent_service)],
+    principal: Annotated[AuthPrincipal, Depends(require_caller_principal)],
+    payload: Annotated[DemoSessionRequest | None, Body()] = None,
+) -> LoginSessionResponse:
+    if not settings.public_demo_mode:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Isolated demo sandbox reset is only available when PUBLIC_DEMO_MODE=true.",
+        )
+    if principal.role != "customer" or not principal.customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="An active customer demo session is required to restore sandbox records.",
+        )
+
+    raw_cookie = request.cookies.get(settings.cookie_customer_name)
+    if raw_cookie:
+        try:
+            old_claims = verify_session_cookie_token(raw_cookie, expected_kind="customer")
+            revoke_session(
+                db,
+                sid=str(old_claims.get("sid") or ""),
+                kind="customer",
+                expires_at=int(old_claims["exp"]),
+            )
+        except HTTPException:
+            pass
+
+    persona = payload.persona if payload is not None else "ananya"
+    demo_customer = reset_visitor_demo_sandbox(
+        db,
+        principal.customer_id,
+        persona=persona,
+        agent_service=service,
+    )
     csrf_token = resolve_csrf_token_for_login(request)
     cookie_value, exp_ts = create_session_cookie_token(
         kind="customer",

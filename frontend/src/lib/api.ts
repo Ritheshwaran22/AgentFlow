@@ -1,6 +1,7 @@
 import type {
   AgentRunResponse,
   CustomerRead,
+  DemoPersona,
   EvaluationReportResponse,
   ExecutionAuditRead,
   LoginSessionResponse,
@@ -177,9 +178,23 @@ export async function loginCustomerSession(payload: {
   return res;
 }
 
-export async function startPublicDemoSession(): Promise<LoginSessionResponse> {
+export async function startPublicDemoSession(
+  persona: DemoPersona = "ananya"
+): Promise<LoginSessionResponse> {
   const res = await apiRequest<LoginSessionResponse>("/api/v1/auth/demo/session", {
     method: "POST",
+    body: JSON.stringify({ persona }),
+  });
+  cachedCsrfToken = res.csrf_token;
+  return res;
+}
+
+export async function resetPublicDemoSession(
+  persona: DemoPersona = "ananya"
+): Promise<LoginSessionResponse> {
+  const res = await apiRequest<LoginSessionResponse>("/api/v1/auth/demo/reset", {
+    method: "POST",
+    body: JSON.stringify({ persona }),
   });
   cachedCsrfToken = res.csrf_token;
   return res;
@@ -334,4 +349,14 @@ export function submitApprovalDecision(
       body: JSON.stringify(payload),
     }
   );
+}
+
+export function restoreOperationsDemoData(): Promise<{
+  restored: boolean;
+  seeded_records: number;
+  baseline_threads: number;
+}> {
+  return apiRequest("/api/v1/agent/demo/restore", {
+    method: "POST",
+  });
 }
